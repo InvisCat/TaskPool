@@ -183,6 +183,13 @@ class TaskPool:
             **kwargs,
         )
 
+    @classmethod
+    def from_iterable(cls, iterable, name=None, *, state_path=None):
+        from task_pool.stores.iterable import IterableStore
+
+        resolved_state_path = cls._iterable_state_path(name, state_path)
+        return cls(IterableStore(iterable, state_path=resolved_state_path))
+
     def append(self, payload, key=None, override=False, unique_payload=None):
         if unique_payload is None:
             unique_payload = self.unique_payload
@@ -320,6 +327,25 @@ class TaskPool:
         raise ValueError(f"unsupported store suffix {suffix}")
 
     @staticmethod
+    def _iterable_state_path(name, state_path):
+        if name is None and state_path is None:
+            raise ValueError("name or state_path is required")
+        if name is not None and state_path is not None:
+            raise ValueError("name and state_path cannot be used together")
+
+        if state_path is not None:
+            path = os.fspath(state_path)
+            if not path:
+                raise ValueError("state_path must not be empty")
+            return path
+
+        if not isinstance(name, str):
+            raise TypeError("name must be a string")
+        if not name or name in {".", ".."} or "/" in name or "\\" in name:
+            raise ValueError("name must be a non-empty file name")
+        return os.path.join(".task_pool", f"{name}.json")
+
+    @staticmethod
     def _status_value(status):
         if status is None:
             return None
@@ -336,3 +362,11 @@ class TaskPool:
     @staticmethod
     def _now():
         return time.time()
+
+
+def checkpoint(iterable, name=None, *, state_path=None):
+    return TaskPool.from_iterable(
+        iterable,
+        name,
+        state_path=state_path,
+    )

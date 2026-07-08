@@ -13,6 +13,7 @@ from task_pool import (
     Status,
     TaskPool,
     TextLineStore,
+    checkpoint,
 )
 
 
@@ -506,6 +507,101 @@ class PackageEntrypointTestCase(unittest.TestCase):
         pool = TaskPool("source.txt")
         with self.assertRaisesRegex(TypeError, "source-backed"):
             pool.append("two")
+
+    def test_checkpoint_uses_named_default_state_path(self):
+        pool = checkpoint(["first", "second"], "items")
+
+        self.assertIsInstance(pool, TaskPool)
+        self.assertEqual(pool.store.state_path, ".task_pool/items.json")
+        self.assertEqual(list(pool), ["first", "second"])
+        self.assertTrue(os.path.exists(".task_pool/items.json"))
+
+        reopened = checkpoint(["second", "first"], "items")
+        self.assertEqual(reopened.count(Status.COMMITTED), 2)
+        self.assertEqual(list(reopened), [])
+
+    def test_checkpoint_accepts_generator_and_explicit_state_path(self):
+        generated = []
+
+        def items():
+            for item in ["first", "second"]:
+                generated.append(item)
+                yield item
+
+        state_path = os.path.join("state", "items.json")
+        pool = TaskPool.from_iterable(items(), state_path=state_path)
+
+        self.assertEqual(generated, ["first", "second"])
+        self.assertEqual(pool.store.state_path, state_path)
+        self.assertEqual(list(pool), ["first", "second"])
+
+    def test_checkpoint_syncs_current_iterable_snapshot(self):
+        pool = checkpoint(["first", "second"], "items")
+        initial_keys = {task.payload: task.key for task in pool.get_all()}
+        with pool.lease() as task:
+            self.assertEqual(task.payload, "first")
+
+        reopened = checkpoint(
+            ["new", "second", "first", "first"],
+            "items",
+        )
+        tasks = reopened.get_all()
+        self.assertEqual(
+            [task.payload for task in tasks],
+            ["new", "second", "first"],
+        )
+        current_keys = {task.payload: task.key for task in tasks}
+        self.assertEqual(current_keys["first"], initial_keys["first"])
+        self.assertEqual(current_keys["second"], initial_keys["second"])
+        self.assertEqual(
+            reopened.get_all(Status.COMMITTED)[0].payload,
+            "first",
+        )
+
+        reduced = checkpoint(["first"], "items")
+        self.assertEqual([task.payload for task in reduced.get_all()], ["first"])
+
+    def test_checkpoint_resumes_after_interruption(self):
+        seen = []
+        with self.assertRaisesRegex(RuntimeError, "stop"):
+            for item in checkpoint(["first", "second", "third"], "items"):
+                if item == "second":
+                    raise RuntimeError("stop")
+                seen.append(item)
+
+        self.assertEqual(seen, ["first"])
+
+        resumed = []
+        for item in checkpoint(["first", "second", "third"], "items"):
+            resumed.append(item)
+
+        self.assertEqual(resumed, ["second", "third"])
+
+    def test_checkpoint_requires_name_or_state_path(self):
+        with self.assertRaisesRegex(ValueError, "name or state_path"):
+            checkpoint(["first"])
+
+        with self.assertRaisesRegex(ValueError, "cannot be used together"):
+            checkpoint(
+                ["first"],
+                "items",
+                state_path="state/items.json",
+            )
+
+        for invalid_name in ["", ".", "..", "nested/items", "nested\\items"]:
+            with self.subTest(name=invalid_name):
+                with self.assertRaisesRegex(ValueError, "file name"):
+                    checkpoint(["first"], invalid_name)
+
+        with self.assertRaisesRegex(TypeError, "name must be a string"):
+            checkpoint(["first"], 1)
+
+        with self.assertRaisesRegex(ValueError, "must not be empty"):
+            checkpoint(["first"], state_path="")
+
+    def test_checkpoint_payload_must_be_json_serializable(self):
+        with self.assertRaisesRegex(TypeError, "JSON-serializable"):
+            checkpoint([{"bad": {1, 2, 3}}], "items")
 
 
 class MultiprocessingStoreTestCase(unittest.TestCase):

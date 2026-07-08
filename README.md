@@ -18,6 +18,65 @@ Install it with:
 pip install task-checkpoint
 ```
 
+Turn a regular loop:
+
+```python
+for url in urls:
+    fetch_url(url)
+```
+
+into a resumable loop:
+
+```python
+from task_pool import checkpoint
+
+
+for url in checkpoint(urls, "urls"):
+    fetch_url(url)
+```
+
+Progress is stored in `.task_pool/urls.json`. Completed items are skipped the next time the script runs. If processing raises an exception, the current item is rolled back to `not_start`.
+
+Use a stable, unique name for each task set. You can also choose the state path directly:
+
+```python
+for url in checkpoint(
+    urls,
+    state_path="state/urls.checkpoint.json",
+):
+    fetch_url(url)
+```
+
+The explicit class API is equivalent:
+
+```python
+from task_pool import TaskPool
+
+
+pool = TaskPool.from_iterable(
+    urls,
+    state_path="state/urls.checkpoint.json",
+)
+```
+
+Structured payloads work too:
+
+```python
+jobs = [
+    {"input_path": "data/a.json", "method": "baseline"},
+    {"input_path": "data/b.json", "method": "baseline"},
+]
+
+for job in checkpoint(jobs, "analysis-jobs"):
+    run_analysis(job["input_path"], job["method"])
+```
+
+The iterable is fully consumed when the pool is created, so it must be finite and its payloads must be JSON-serializable. It is treated as the current task snapshot: existing items keep their progress, new items start as `not_start`, missing items are removed, and duplicate payloads become one task.
+
+## TaskPool API
+
+Use `TaskPool` when your tasks already live in a file or store, or when you want to append jobs from Python.
+
 Put one URL per line:
 
 ```text
@@ -41,6 +100,12 @@ def fetch_one(url):
 pool.for_each(fetch_one)
 ```
 
+For very small scripts, a lambda also works:
+
+```python
+pool.for_each(lambda url: fetch_url(url))
+```
+
 You can also use a regular loop:
 
 ```python
@@ -52,18 +117,11 @@ If you need task metadata, use `iter_with_metadata()`:
 
 ```python
 for task in pool.iter_with_metadata():
-    url = task.payload
-    result = fetch_url(url)
+    result = fetch_url(task.payload)
     save_result(task.key, result)
 ```
 
 Each completed task is committed. If an exception is raised, the current task is rolled back to `not_start` and the exception is raised again.
-
-For very small scripts, a lambda also works:
-
-```python
-pool.for_each(lambda url: fetch_url(url))
-```
 
 You can print a small progress summary:
 

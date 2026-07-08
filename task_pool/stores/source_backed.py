@@ -13,9 +13,13 @@ from task_pool.models import Status, TaskRecord
 class SourceBackedStore:
     _STATE_VERSION = 1
 
-    def __init__(self, path, *, state_path=None):
-        self.path = str(path)
-        self.state_path = str(state_path or f"{self.path}.task_pool.json")
+    def __init__(self, path=None, *, state_path=None):
+        if path is None and state_path is None:
+            raise ValueError("path or state_path is required")
+        self.path = None if path is None else str(path)
+        self.state_path = str(
+            state_path if state_path is not None else f"{self.path}.task_pool.json"
+        )
         self.lock_path = f"{self.state_path}.lock"
         self._payloads = {}
         self._order = []
@@ -118,12 +122,15 @@ class SourceBackedStore:
         payload_data_by_key = {}
         order = []
         for payload in payloads:
-            payload_data = json.dumps(
-                payload,
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-            )
+            try:
+                payload_data = json.dumps(
+                    payload,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                )
+            except (TypeError, ValueError) as exc:
+                raise TypeError("payload must be JSON-serializable") from exc
             key = self._make_source_key(payload_data)
             previous = payload_data_by_key.get(key)
             if previous is None:

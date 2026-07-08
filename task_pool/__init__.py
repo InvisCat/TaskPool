@@ -1,5 +1,5 @@
 from task_pool.codecs import JsonPayloadCodec
-from task_pool.core import LeasedTask, TaskPool
+from task_pool.core import LeasedTask, TaskPool, checkpoint
 from task_pool.models import Status, Task, TaskRecord
 from task_pool.stores import (
     CSVRowStore,
@@ -10,7 +10,7 @@ from task_pool.stores import (
 )
 
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 
 __all__ = [
     "CSVRowStore",
@@ -25,4 +25,5 @@ __all__ = [
     "TaskStore",
     "TextLineStore",
     "__version__",
+    "checkpoint",
 ]
